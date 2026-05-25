@@ -1,0 +1,23 @@
+[features]
+seeds = false
+skip-lint = false
+
+[programs.localnet]
+smart_chalk = "SmCHkabFgr8sPvtLGFdMizKZ6jTBzEV3Q7BrsPtQWuu"
+
+[programs.devnet]
+smart_chalk = "SmCHkabFgr8sPvtLGFdMizKZ6jTBzEV3Q7BrsPtQWuu"
+
+[programs.mainnet-beta]
+# Replace with your deployed program ID after `anchor deploy`
+smart_chalk = "SmCHkabFgr8sPvtLGFdMizKZ6jTBzEV3Q7BrsPtQWuu"
+
+[registry]
+url = "https://cl2.anchor.so"
+
+[provider]
+cluster = "Localnet"
+wallet = "~/.config/solana/id.json"
+
+[scripts]
+test = "yarn run ts-mocha -p ./tsconfig.json -t 1000000 tests/**/*.ts"

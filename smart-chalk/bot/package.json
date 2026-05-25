@@ -1,0 +1,27 @@
+{
+  "name": "smart-chalk-bot",
+  "version": "0.1.0",
+  "description": "Smart Chalk LP creation bot — detects new token launches via Yellowstone gRPC and creates liquidity pools via Jito bundles",
+  "private": true,
+  "main": "dist/index.js",
+  "scripts": {
+    "build": "tsc",
+    "start": "node dist/index.js",
+    "dev": "ts-node src/index.ts"
+  },
+  "dependencies": {
+    "@solana/spl-token": "^0.4.9",
+    "@solana/web3.js": "^1.98.0",
+    "@triton-one/yellowstone-grpc": "^5.0.1",
+    "bs58": "^6.0.0",
+    "dotenv": "^16.5.0"
+  },
+  "devDependencies": {
+    "@types/node": "^20.0.0",
+    "ts-node": "^10.9.2",
+    "typescript": "^5.4.5"
+  },
+  "engines": {
+    "node": ">=20.18.0"
+  }
+}
