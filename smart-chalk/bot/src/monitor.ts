@@ -77,7 +77,7 @@ export class TokenMonitor extends EventEmitter {
     };
 
     await new Promise<void>((resolve, reject) => {
-      stream.write(request, (err: Error | null) => {
+      stream.write(request, (err: Error | null | undefined) => {
         if (err) {
           reject(err);
         } else {

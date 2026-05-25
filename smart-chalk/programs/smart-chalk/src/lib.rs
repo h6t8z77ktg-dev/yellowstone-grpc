@@ -5,10 +5,9 @@ pub mod instructions;
 pub mod math;
 pub mod state;
 
-use instructions::*;
+pub use instructions::*;
 
-// Replace with your deployed program ID: `solana-keygen grind --starts-with SmC:1`
-declare_id!("SmCHkabFgr8sPvtLGFdMizKZ6jTBzEV3Q7BrsPtQWuu");
+declare_id!("E2UhefCEWNTfY5GYtUK24wfBLpZYwM3e2ksUv6QNAE4T");
 
 #[program]
 pub mod smart_chalk {

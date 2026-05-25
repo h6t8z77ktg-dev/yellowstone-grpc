@@ -3,14 +3,13 @@ seeds = false
 skip-lint = false
 
 [programs.localnet]
-smart_chalk = "SmCHkabFgr8sPvtLGFdMizKZ6jTBzEV3Q7BrsPtQWuu"
+smart_chalk = "E2UhefCEWNTfY5GYtUK24wfBLpZYwM3e2ksUv6QNAE4T"
 
 [programs.devnet]
-smart_chalk = "SmCHkabFgr8sPvtLGFdMizKZ6jTBzEV3Q7BrsPtQWuu"
+smart_chalk = "E2UhefCEWNTfY5GYtUK24wfBLpZYwM3e2ksUv6QNAE4T"
 
 [programs.mainnet-beta]
-# Replace with your deployed program ID after `anchor deploy`
-smart_chalk = "SmCHkabFgr8sPvtLGFdMizKZ6jTBzEV3Q7BrsPtQWuu"
+smart_chalk = "E2UhefCEWNTfY5GYtUK24wfBLpZYwM3e2ksUv6QNAE4T"
 
 [registry]
 url = "https://cl2.anchor.so"
