@@ -12,6 +12,9 @@ publish = { workspace = true }
 [[bin]]
 name = "client"
 
+[[bin]]
+name = "jito-bundle"
+
 [dependencies]
 anyhow = { workspace = true }
 backoff = { workspace = true, features = ["tokio"] }
@@ -28,15 +31,22 @@ maplit = { workspace = true }
 serde_json = { workspace = true }
 solana-transaction-status = { workspace = true }
 tokio = { workspace = true, features = ["rt-multi-thread", "fs"] }
+prost = { workspace = true }
 tonic = { workspace = true, features = ["zstd", "gzip", "tls-native-roots", "tls-ring"] }
+tonic-prost = { workspace = true }
 
 # Agave Monorepo
 # empty
 
 # Solana SDK
 solana-hash = { workspace = true }
+solana-keypair = { workspace = true }
 solana-pubkey = { workspace = true }
 solana-signature = { workspace = true }
+solana-signer = { workspace = true }
+
+# Encoding
+base64 = { workspace = true }
 
 # Yellowstone
 yellowstone-grpc-client = { workspace = true }
