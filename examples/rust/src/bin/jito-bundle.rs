@@ -2,14 +2,22 @@
 ///
 /// Workflow:
 ///   1. Fetch the latest blockhash from Yellowstone gRPC
-///   2. Optionally auto-build a tip transaction (requires --keypair)
-///   3. Connect to Jito Block Engine and fetch a tip account (or use --tip-account)
-///   4. Pack all transactions into a Jito bundle and send it
-///   5. Monitor the first transaction signature via Yellowstone subscription
+///   2. When --keypair is given, auto-build and sign a SOL tip transaction and
+///      append it as the last packet in the bundle
+///   3. Connect to Jito Block Engine and resolve a tip account
+///      (GetTipAccounts RPC or --tip-account override)
+///   4. Submit the bundle via SendBundle
+///   5. Monitor the tip transaction (or first user tx) via Yellowstone subscription
+///      and report landing slot + latency
 ///
-/// Usage example:
-///   jito-bundle \
-///     --endpoint https://my-yellowstone.example.com \
+/// Auto-tip examples:
+///
+///   # Keypair-only: test Jito connectivity with a single tip transaction
+///   jito-bundle --endpoint http://127.0.0.1:10000 \
+///     --keypair ~/.config/solana/id.json --tip-lamports 1000
+///
+///   # Real bundle: your payload transactions + an auto-generated tip
+///   jito-bundle --endpoint https://my-yellowstone.example.com \
 ///     --x-token MY_TOKEN \
 ///     --keypair ~/.config/solana/id.json \
 ///     --tip-lamports 50000 \
@@ -127,52 +135,61 @@ mod jito {
     about = "Submit Jito bundles using Yellowstone gRPC for blockhash & confirmation"
 )]
 struct Args {
-    /// Yellowstone gRPC endpoint
-    #[clap(long, default_value_t = String::from("http://127.0.0.1:10000"))]
+    /// Yellowstone gRPC endpoint.
+    /// Falls back to the YELLOWSTONE_ENDPOINT environment variable.
+    #[clap(long, env = "YELLOWSTONE_ENDPOINT", default_value_t = String::from("http://127.0.0.1:10000"))]
     endpoint: String,
 
-    /// Yellowstone auth token
-    #[clap(long)]
+    /// Yellowstone auth token.
+    /// Falls back to the YELLOWSTONE_X_TOKEN environment variable.
+    #[clap(long, env = "YELLOWSTONE_X_TOKEN")]
     x_token: Option<String>,
 
-    /// Jito Block Engine gRPC endpoint
+    /// Jito Block Engine gRPC endpoint.
+    /// Falls back to JITO_ENDPOINT environment variable.
     #[clap(
         long,
+        env = "JITO_ENDPOINT",
         default_value_t = String::from("https://mainnet.block-engine.jito.wtf")
     )]
     jito_endpoint: String,
 
-    /// Optional Jito bearer auth token (added as `authorization: Bearer <TOKEN>` header)
-    #[clap(long)]
+    /// Optional Jito bearer auth token (added as `authorization: Bearer <TOKEN>` header).
+    /// Falls back to JITO_AUTH_TOKEN environment variable.
+    #[clap(long, env = "JITO_AUTH_TOKEN")]
     jito_auth_token: Option<String>,
 
     /// Base64 (or base58) wire-encoded transaction to include in the bundle.
-    /// Repeat this flag for multiple transactions. Max 5 per Jito bundle.
+    /// Repeat this flag for multiple transactions. Max 4 user txs (+ 1 auto-tip = 5 total).
     #[clap(long = "transaction", value_name = "BASE64_TX")]
     transactions: Vec<String>,
 
-    /// Keypair file (JSON byte-array format) used to auto-build the tip transaction.
-    /// If omitted, no tip transaction is created automatically.
-    #[clap(long)]
+    /// Keypair file (JSON byte-array format).
+    /// When provided, a SOL tip transaction is automatically built, signed,
+    /// and appended as the last packet of the bundle.
+    /// Falls back to KEYPAIR_PATH environment variable.
+    #[clap(long, env = "KEYPAIR_PATH")]
     keypair: Option<PathBuf>,
 
-    /// Tip amount in lamports when --keypair is used (default: 10 000 = ~$0.001)
-    #[clap(long, default_value_t = 10_000)]
+    /// Tip amount in lamports for the auto-generated tip transaction.
+    /// Falls back to TIP_LAMPORTS environment variable.
+    #[clap(long, env = "TIP_LAMPORTS", default_value_t = 10_000)]
     tip_lamports: u64,
 
-    /// Override the Jito tip account pubkey (skips the GetTipAccounts RPC)
-    #[clap(long)]
+    /// Override the Jito tip account pubkey (skips the GetTipAccounts RPC).
+    /// Falls back to JITO_TIP_ACCOUNT environment variable.
+    #[clap(long, env = "JITO_TIP_ACCOUNT")]
     tip_account: Option<String>,
 
-    /// Commitment level for blockhash fetch and confirmation monitoring
+    /// Commitment level for blockhash fetch and confirmation monitoring.
     #[clap(long, default_value_t = ArgsCommitment::Confirmed)]
     commitment: ArgsCommitment,
 
-    /// Seconds to wait for on-chain confirmation before giving up
+    /// Seconds to wait for on-chain confirmation before giving up.
     #[clap(long, default_value_t = 30)]
     timeout_secs: u64,
 
-    /// Max gRPC message size in bytes (default: 4 MiB)
+    /// Max gRPC message size in bytes (default: 4 MiB).
     #[clap(long, default_value_t = 4 * 1024 * 1024)]
     max_decoding_message_size: usize,
 }
@@ -388,6 +405,8 @@ async fn main() -> anyhow::Result<()> {
 
     // -----------------------------------------------------------------------
     // 2. Load keypair (optional)
+    //    Solana keygen JSON files contain 64 bytes: [seed(32) | pubkey(32)].
+    //    new_from_array derives the pubkey from the seed, so we use bytes[0..32].
     // -----------------------------------------------------------------------
     let keypair: Option<Keypair> = if let Some(path) = &args.keypair {
         let raw = std::fs::read_to_string(path)
@@ -399,9 +418,19 @@ async fn main() -> anyhow::Result<()> {
             "keypair file must contain at least 32 bytes, got {}",
             bytes.len()
         );
-        let mut secret = [0u8; 32];
-        secret.copy_from_slice(&bytes[..32]);
-        Some(Keypair::new_from_array(secret))
+        let mut seed = [0u8; 32];
+        seed.copy_from_slice(&bytes[..32]);
+        let kp = Keypair::new_from_array(seed);
+        // If the file stored 64 bytes, verify the embedded pubkey matches
+        if bytes.len() >= 64 {
+            let embedded_pk: [u8; 32] = bytes[32..64].try_into().unwrap();
+            anyhow::ensure!(
+                kp.pubkey().to_bytes() == embedded_pk,
+                "keypair file seed does not match the embedded public key — file may be corrupted"
+            );
+        }
+        info!("Loaded keypair: {}", kp.pubkey());
+        Some(kp)
     } else {
         None
     };
@@ -451,6 +480,11 @@ async fn main() -> anyhow::Result<()> {
 
     // -----------------------------------------------------------------------
     // 5. Assemble transactions
+    //    User transactions come first; the tip (when auto-generated) is always
+    //    appended last — Jito validators expect this ordering.
+    //    We monitor the tip tx signature when available because it is unique
+    //    per run (fresh blockhash + fresh signature), giving us a reliable
+    //    landing signal regardless of whether user txs were previously seen.
     // -----------------------------------------------------------------------
     let mut wire_txs: Vec<Vec<u8>> = args
         .transactions
@@ -459,16 +493,26 @@ async fn main() -> anyhow::Result<()> {
         .map(|(i, s)| decode_tx(s).with_context(|| format!("transaction #{i}")))
         .collect::<anyhow::Result<_>>()?;
 
-    if let Some(ref kp) = keypair {
+    // tip_sig is Some when we auto-generate the tip tx; used for monitoring.
+    let tip_sig: Option<String> = if let Some(ref kp) = keypair {
+        anyhow::ensure!(
+            wire_txs.len() < 5,
+            "already 5 transactions — no room for auto-tip (Jito limit is 5)"
+        );
         let tip_tx = build_tip_tx(kp, &tip_account, args.tip_lamports, &blockhash_arr);
+        let sig = first_signature(&tip_tx)?;
         info!(
-            "Built tip tx: {} lamports → {} (signer: {})",
+            "Auto-tip: {} lamports → {} | signer {} | sig {}",
             args.tip_lamports,
             tip_account,
-            kp.pubkey()
+            kp.pubkey(),
+            sig
         );
         wire_txs.push(tip_tx);
-    }
+        Some(sig)
+    } else {
+        None
+    };
 
     anyhow::ensure!(
         !wire_txs.is_empty(),
@@ -480,10 +524,14 @@ async fn main() -> anyhow::Result<()> {
         wire_txs.len()
     );
 
-    // First signature is used to monitor on-chain landing
-    let monitor_sig = first_signature(&wire_txs[0])?;
+    // Prefer the tip tx signature for monitoring; fall back to first user tx.
+    let monitor_sig = tip_sig
+        .clone()
+        .map(Ok)
+        .unwrap_or_else(|| first_signature(&wire_txs[0]))?;
+
     info!(
-        "Bundle: {} tx(s), monitoring signature {}",
+        "Bundle: {} tx(s) | monitoring {}",
         wire_txs.len(),
         monitor_sig
     );
@@ -583,7 +631,11 @@ async fn main() -> anyhow::Result<()> {
                                     let elapsed = start.elapsed();
                                     println!("\nBundle landed!");
                                     println!("  UUID      : {uuid}");
-                                    println!("  Signature : {sig}");
+                                    if tip_sig.as_deref() == Some(sig.as_str()) {
+                                        println!("  Tip sig   : {sig}");
+                                    } else {
+                                        println!("  Signature : {sig}");
+                                    }
                                     println!("  Slot      : {}", tx_up.slot);
                                     println!("  Latency   : {:.3}s", elapsed.as_secs_f64());
                                     return Ok(());
